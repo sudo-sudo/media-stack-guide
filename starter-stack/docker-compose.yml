@@ -1,0 +1,241 @@
+# Beginner's Media Server Starter Stack
+# ---------------------------------------------------------------------------
+# Includes: Jellyfin, Seerr (Jellyseerr/Overseerr successor), Prowlarr,
+#           Sonarr, Radarr, Bazarr, SABnzbd (Usenet), and optional
+#           Gluetun VPN + qBittorrent (Torrents via the "torrents" profile).
+#
+# Quick start:
+#   1. Copy .env.example to .env and edit your values (PUID, PGID, TZ, paths).
+#   2. Create folders & set ownership (see starter-stack/README.md).
+#   3. Run:  docker compose up -d
+#      (To include Gluetun + qBittorrent, uncomment COMPOSE_PROFILES=torrents
+#       and fill in your VPN credentials in .env first!)
+# ---------------------------------------------------------------------------
+
+# Shared defaults applied to every service via YAML anchor (<<: *common)
+x-common: &common
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+networks:
+  media-net:
+    driver: bridge
+
+services:
+
+  # =========================================================================
+  # MEDIA SERVER & REQUESTS
+  # =========================================================================
+
+  jellyfin:
+    <<: *common
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    # Official Jellyfin uses Docker's native user: setting (not PUID/PGID env vars).
+    user: "${PUID:-1000}:${PGID:-1000}"
+    # --- Optional Intel Quick Sync (QSV) Hardware Transcoding (Chapter 07) ---
+    # 1. Confirm /dev/dri/renderD128 exists on your host: ls -la /dev/dri
+    # 2. Set RENDER_GID in .env (getent group render | cut -d: -f3)
+    # 3. Uncomment the 4 lines below and run: docker compose up -d jellyfin
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # group_add:
+    #   - "${RENDER_GID:?Set RENDER_GID in .env}"
+    environment:
+      - TZ=${TZ:-America/New_York}
+    volumes:
+      - ${CONFIG_DIR:-/srv/docker/config}/jellyfin/config:/config
+      - ${CONFIG_DIR:-/srv/docker/config}/jellyfin/cache:/cache
+      # Mounted read-only (:ro) so Jellyfin can stream media without ever deleting it.
+      - ${DATA_DIR:-/data}/media:/data/media:ro
+    ports:
+      - "8096:8096"
+      # - "7359:7359/udp"   # Optional: LAN client auto-discovery
+    networks:
+      - media-net
+
+  seerr:
+    <<: *common
+    # Official unified successor to Jellyseerr and Overseerr.
+    image: ghcr.io/seerr-team/seerr:latest
+    container_name: seerr
+    # Required by official Seerr image for proper signal handling.
+    init: true
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      - LOG_LEVEL=info
+      - TZ=${TZ:-America/New_York}
+      - PORT=5055
+    volumes:
+      - ${CONFIG_DIR:-/srv/docker/config}/seerr:/app/config
+    ports:
+      - "5055:5055"
+    depends_on:
+      - jellyfin
+    networks:
+      - media-net
+
+  # =========================================================================
+  # SERVARR (*ARR) AUTOMATION STACK
+  # =========================================================================
+
+  prowlarr:
+    <<: *common
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-002}
+      - TZ=${TZ:-America/New_York}
+    volumes:
+      - ${CONFIG_DIR:-/srv/docker/config}/prowlarr:/config
+    ports:
+      - "9696:9696"
+    networks:
+      - media-net
+
+  sonarr:
+    <<: *common
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-002}
+      - TZ=${TZ:-America/New_York}
+    volumes:
+      - ${CONFIG_DIR:-/srv/docker/config}/sonarr:/config
+      - ${DATA_DIR:-/data}:/data
+    ports:
+      - "8989:8989"
+    networks:
+      - media-net
+
+  radarr:
+    <<: *common
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-002}
+      - TZ=${TZ:-America/New_York}
+    volumes:
+      - ${CONFIG_DIR:-/srv/docker/config}/radarr:/config
+      - ${DATA_DIR:-/data}:/data
+    ports:
+      - "7878:7878"
+    networks:
+      - media-net
+
+  bazarr:
+    <<: *common
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-002}
+      - TZ=${TZ:-America/New_York}
+    volumes:
+      - ${CONFIG_DIR:-/srv/docker/config}/bazarr:/config
+      # Needs write access to /data/media to save .srt subtitles next to videos.
+      - ${DATA_DIR:-/data}:/data
+    ports:
+      - "6767:6767"
+    depends_on:
+      - sonarr
+      - radarr
+    networks:
+      - media-net
+
+  # =========================================================================
+  # DOWNLOAD CLIENT: USENET (SABnzbd)
+  # =========================================================================
+
+  sabnzbd:
+    <<: *common
+    image: lscr.io/linuxserver/sabnzbd:latest
+    container_name: sabnzbd
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-002}
+      - TZ=${TZ:-America/New_York}
+    volumes:
+      - ${CONFIG_DIR:-/srv/docker/config}/sabnzbd:/config
+      - ${DATA_DIR:-/data}:/data
+    ports:
+      - "8080:8080"
+    networks:
+      - media-net
+
+  # =========================================================================
+  # DOWNLOAD CLIENT: TORRENTS OVER VPN (OPTIONAL "torrents" PROFILE)
+  # Enable by uncommenting COMPOSE_PROFILES=torrents in .env (see Chapter 05)
+  # =========================================================================
+
+  gluetun:
+    <<: *common
+    image: qmcgaw/gluetun:v3
+    container_name: gluetun
+    hostname: gluetun
+    profiles:
+      - torrents
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER:-protonvpn}
+      - VPN_TYPE=${VPN_TYPE:-wireguard}
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY:-}
+      # Uncomment below if your provider requires an explicit WireGuard IP (e.g., Mullvad, AirVPN).
+      # Built-in protonvpn provider assigns this automatically if omitted.
+      # - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES}
+      - SERVER_COUNTRIES=${VPN_SERVER_COUNTRIES:-Netherlands}
+      # Allows your LAN devices to reach qBittorrent's Web UI through Gluetun's firewall.
+      - FIREWALL_OUTBOUND_SUBNETS=${LAN_SUBNET:-192.168.1.0/24}
+      - FIREWALL_INPUT_PORTS=8081
+      # --- Optional VPN Port Forwarding (ProtonVPN / PIA / AirVPN) ---
+      # - VPN_PORT_FORWARDING=on
+      # - VPN_PORT_FORWARDING_PROVIDER=${VPN_SERVICE_PROVIDER}
+      - TZ=${TZ:-America/New_York}
+    volumes:
+      - ${CONFIG_DIR:-/srv/docker/config}/gluetun:/gluetun
+    # qBittorrent shares Gluetun's network namespace, so its Web UI port is published HERE.
+    # Uses 8081 to avoid colliding with SABnzbd on 8080.
+    ports:
+      - "8081:8081"
+    networks:
+      - media-net
+
+  qbittorrent:
+    <<: *common
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    profiles:
+      - torrents
+    # Forces ALL qBittorrent traffic through Gluetun's VPN kill-switch.
+    # Reach from Sonarr/Radarr at http://gluetun:8081
+    network_mode: "service:gluetun"
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - UMASK=${UMASK:-002}
+      - TZ=${TZ:-America/New_York}
+      # Must match the port published on gluetun above (8081:8081).
+      - WEBUI_PORT=8081
+    volumes:
+      - ${CONFIG_DIR:-/srv/docker/config}/qbittorrent:/config
+      - ${DATA_DIR:-/data}:/data
