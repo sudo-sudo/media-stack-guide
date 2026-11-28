@@ -1,17 +1,12 @@
-# Starter Stack Reference Example
+# Starter Stack Reference
 
-This folder provides an **annotated, validated reference example** ([`docker-compose.yml`](docker-compose.yml) and [`.env.example`](.env.example)) illustrating every concept covered in the [Beginner's Guide](../README.md). Study it to see how the pieces fit together, adapt the paths/services to your own hardware, or launch it directly on a LAN-only Linux server.
-
-## What Runs Out of the Box
-
-- **Default (`docker compose up -d`)**: Starts **Jellyfin**, **Seerr**, **Prowlarr**, **Sonarr**, **Radarr**, **Bazarr**, and **SABnzbd** (Usenet-ready, zero VPN credentials required).
-- **With Torrents (`COMPOSE_PROFILES=torrents` in `.env`)**: Also starts **Gluetun** (VPN kill-switch) and **qBittorrent** (routed exclusively through Gluetun on port `8081`).
+> **BLUF:** Validated, annotated [`docker-compose.yml`](docker-compose.yml) and [`.env.example`](.env.example) matching every convention in the [guide](../README.md). Runs 7 Usenet-ready services by default (`docker compose up -d`); uncomment `COMPOSE_PROFILES=torrents` in `.env` to add Gluetun + qBittorrent on port `8081`.
 
 ---
 
-## Example Launch Workflow (Ubuntu / Debian)
+## Launch Workflow (Ubuntu / Debian)
 
-### 1. Copy the Starter Files to Your Server
+### 1. Copy Files Into Place
 
 ```bash
 mkdir -p ~/media-stack
@@ -20,9 +15,9 @@ cd ~/media-stack
 cp .env.example .env
 ```
 
-### 2. Create the Required Host Folders & Permissions
+### 2. Pre-Create Host Directories & Set Ownership
 
-Verify your user/group IDs first with `id` (usually `1000:1000`):
+Confirm your UID:GID with `id` (adjust `1000:1000` if different):
 
 ```bash
 sudo mkdir -p /data/{torrents/{movies,tv},usenet/{incomplete,complete/{movies,tv}},media/{movies,tv}}
@@ -31,36 +26,31 @@ sudo chown -R 1000:1000 /data /srv/docker/config
 sudo chmod -R a=,a+rX,u+w,g+w /data /srv/docker/config
 ```
 
-### 3. Edit `.env`
+### 3. Configure `.env`
 
-```bash
-nano ~/media-stack/.env
-```
+Edit `~/media-stack/.env` and lock down permissions (`chmod 600 ~/media-stack/.env`):
+- Match `PUID` / `PGID` to `id` and set `TZ`.
+- Point `CONFIG_DIR` to local SSD and `DATA_DIR` to your unified bulk drive / single NAS share.
+- *(Torrents only)* Uncomment `COMPOSE_PROFILES=torrents`, set `LAN_SUBNET` (e.g., `192.168.1.0/24`), and add VPN credentials.
 
-At minimum, confirm:
-- `PUID` and `PGID` match your `id` output.
-- `TZ` matches your timezone.
-- `CONFIG_DIR` (local SSD) and `DATA_DIR` (bulk media drive) match your host folders.
-- *(Optional, for Torrents)* Uncomment `COMPOSE_PROFILES=torrents`, confirm `LAN_SUBNET` (e.g., `192.168.1.0/24`), and fill in your VPN credentials.
-
-### 4. Validate & Start the Stack
+### 4. Validate & Start
 
 ```bash
 cd ~/media-stack
-docker compose config > /dev/null && echo "Compose file is valid!"
+docker compose config > /dev/null && echo "Compose valid"
 docker compose up -d
 docker compose ps
 ```
 
-All services should show `Up` (and `healthy` for `gluetun` if the `torrents` profile is enabled).
+Expect `Up` across all services (and `healthy` for `gluetun` when the `torrents` profile is active).
 
 ---
 
-## Web UI URLs & Setup Order
+## URL Reference & Wiring Order
 
-Replace `<server-ip>` with your Linux server's LAN IP (e.g., `192.168.1.50`):
+Replace `<server-ip>` with your server's static LAN IP:
 
-| Order | Service | Browser URL | Internal Docker URL (for app-to-app wiring) | Guide Chapter |
+| Order | Service | Browser URL | Internal Docker URL | Chapter |
 |---|---|---|---|---|
 | 1 | **SABnzbd** *(Usenet)* | `http://<server-ip>:8080` | `http://sabnzbd:8080` | [Ch. 04](../04-usenet-and-sabnzbd.md) |
 | 2 | **qBittorrent** *(Torrents)* | `http://<server-ip>:8081` | `http://gluetun:8081` | [Ch. 05](../05-torrents-vpn-and-qbittorrent.md) |
@@ -73,13 +63,11 @@ Replace `<server-ip>` with your Linux server's LAN IP (e.g., `192.168.1.50`):
 
 ---
 
-## Mandatory VPN Verification (If Using Torrents)
+## Mandatory VPN Check (Torrents Profile)
 
-Before adding any torrents, verify qBittorrent's public IP is your VPN's IP—not your home IP:
+Run before adding any torrent; the two IPs must differ:
 
 ```bash
 curl -s https://ipinfo.io/ip && echo ""
 docker exec qbittorrent curl -s https://ipinfo.io/ip && echo ""
 ```
-
-The two IP addresses **must be different**.

@@ -1,76 +1,60 @@
-# Chapter 08: Networking, Security, Operations & Next Steps
+# Chapter 08: Security, Remote Access & Operations
 
-**What you'll learn:**
-- Essential security practices for a home media server
-- How to access Jellyfin & Seerr **away from home** (Tailscale/WireGuard VPN vs. Reverse Proxies)
-- How to back up your configs safely (**without corrupting SQLite databases!**)
-- Routine updates, disk health monitoring, and a **Top 10 Beginner Troubleshooting Playbook**
-- Optional upgrades once your starter stack is running smoothly
+> **BLUF:** Staying LAN-only eliminates almost all internet attack surface. When you need remote access, use **Tailscale/WireGuard** first—zero open router ports, works through CGNAT, and covers every app. Back up `/srv/docker/config` and your Compose files safely (never `cp`/`rsync` live SQLite `.db` files), update containers deliberately every few weeks, and always read container logs first when troubleshooting.
 
 ---
 
-## 1. Security Hygiene (Even on a Home Network)
+## 1. Security Baseline
 
-Keeping your stack **LAN-only** (no open router ports) already eliminates 95% of internet-facing attack risk. Still, practice good habits from day one:
+Even on a private home LAN, enforce six habits from day one:
 
-1. **Enable built-in authentication on every single app:** Sonarr, Radarr, Prowlarr, Bazarr, SABnzbd, qBittorrent, Jellyfin, and Seerr all have login screens. Use unique, strong passwords stored in a password manager (Bitwarden, 1Password, KeePassXC).
-2. **Never port-forward `*arr` apps, SABnzbd, or qBittorrent to the internet:** If you ever expose services publicly, expose *at most* Jellyfin (and optionally Seerr) over HTTPS. Admin tools belong behind a private VPN or LAN-only!
-3. **Disable UPnP on your router (and in Jellyfin / qBittorrent):** Don't let software poke holes in your firewall automatically.
-4. **Protect your `.env` file:** It holds your VPN private key. Set strict permissions (`chmod 600 ~/media-stack/.env`) and back it up to your password manager—never upload it to GitHub or pastebins!
-5. **Keep Linux updated & consider SSH keys:**
-   - Enable unattended security updates on Ubuntu: `sudo apt install unattended-upgrades && sudo dpkg-reconfigure -plow unattended-upgrades`.
-   - Use SSH keys instead of passwords if you're comfortable setting them up.
-6. **Optional Ubuntu Firewall (`ufw`) Note:** Be aware that **Docker modifies `iptables` directly** and bypasses standard `ufw` rules for published container ports (`ports:`). On a private home LAN behind a home router, your router's firewall already blocks inbound internet connections—just don't open router port forwards blindly!
+1. **Auth on every app:** Enable built-in logins on all 8 web UIs with unique passwords in a password manager.
+2. **Never port-forward admin apps:** Never expose Sonarr, Radarr, Prowlarr, Bazarr, SABnzbd, or qBittorrent directly to the internet. If you ever publish anything publicly over HTTPS, limit it to **Jellyfin** (and optionally **Seerr**).
+3. **UPnP off everywhere:** Disable UPnP on your router, in Jellyfin, and in qBittorrent.
+4. **Lock down `.env`:** Holds your VPN private key—run `chmod 600 ~/media-stack/.env`, back it up in your password manager, and never commit or paste it publicly.
+5. **Host patching & SSH:** Enable `unattended-upgrades` on Ubuntu/Debian (`sudo apt install unattended-upgrades && sudo dpkg-reconfigure -plow unattended-upgrades`) and prefer SSH key auth over passwords.
+6. **Know how Docker interacts with `ufw`:** Docker writes directly to `iptables` and **bypasses `ufw` deny rules** for ports declared under `ports:`. On a LAN behind a home router this is fine as long as you do not port-forward; if running a local reverse proxy on the same host, bind backend ports to `127.0.0.1:<port>:<port>`.
 
 ---
 
-## 2. Going Further: Remote Access & Reverse Proxies
+## 2. Remote Access & Reverse Proxies
 
-Right now, your stack works cleanly anywhere on your home Wi-Fi via `http://<server-ip>:<port>`. When you're ready to watch Jellyfin at a hotel or request movies from your phone on cellular, you have **two main paths**:
+### Option A: Private Mesh VPN — Tailscale or WireGuard *(Default Recommendation)*
 
-### Path A: Private Mesh VPN — Tailscale or WireGuard *(Recommended for Most Beginners!)*
+Install **Tailscale** (free personal tier, WireGuard-based) on the server and on your phone, laptop, or Apple TV. Devices join an encrypted private network with **zero open router ports**, **no domain required**, and full CGNAT traversal.
 
-**How it works:** You install **Tailscale** (free for personal use, built on WireGuard) on your Linux server and on your phone/laptop/Apple TV. Your devices join an encrypted private network that works from anywhere—even behind hotel Wi-Fi or ISP CGNAT—with **zero router port forwards** and **no domain name to buy**.
+- **Pros:** 5-minute setup, invisible to public scanners, grants access to Jellyfin, Seerr, `*arr`, and SSH.
+- **Cons:** Client devices need Tailscale installed (great for you and tech-savvy family; impractical for a non-technical friend's TV).
+- **Alternatives:** Router-native WireGuard (UniFi Teleport, GL.iNet, OPNsense) or self-hosted `wg-easy`.
 
-- **Pros:** 5-minute setup, invisible to the public internet (nothing to scan or hack), works for *all* apps (Jellyfin, Seerr, Sonarr, Radarr, SSH).
-- **Cons:** Every device that wants remote access needs the Tailscale app installed (great for you and tech-savvy family; less convenient for a non-technical friend's smart TV).
-- **Alternatives:** **WireGuard** built into your router (UniFi Teleport, GL.iNet, OPNsense) or self-hosted **wg-easy**.
+### Option B: Reverse Proxy + Domain + HTTPS
 
-### Path B: Reverse Proxy + Domain Name + HTTPS
+Buy a domain (~\$10/yr) and put a reverse proxy in front of your services for clean TLS URLs (`https://jellyfin.example.com`) via Let's Encrypt:
 
-**How it works:** You buy a cheap domain (~\$10/year, e.g., `example.com`) and run a **reverse proxy** container that gives your apps clean HTTPS URLs like `https://jellyfin.example.com` and `https://requests.example.com` with free automatic SSL certificates from Let's Encrypt.
-
-| Reverse Proxy | Best For | Difficulty | Highlights |
+| Proxy | Best For | Difficulty | Notes |
 |---|---|---|---|
-| **Nginx Proxy Manager (NPM)** | Beginners who prefer a graphical Web UI | **Easiest** | Point-and-click web dashboard for hosts and Let's Encrypt certs |
-| **Caddy** | Beginners comfortable editing a tiny 10-line config file | **Very Easy** | Rock-solid automatic HTTPS with almost zero boilerplate |
-| **Traefik** | Intermediate/advanced Docker users | Medium–High | Discovers containers automatically via Docker labels; pairs nicely with `docker-socket-proxy` and wildcard Cloudflare DNS-01 certs (even for LAN-only HTTPS!) |
+| **Nginx Proxy Manager (NPM)** | GUI preference | Easiest | Point-and-click web UI for hosts & Let's Encrypt certs |
+| **Caddy** | Minimal text config | Very easy | 10-line `Caddyfile` with automatic HTTPS |
+| **Traefik** | Docker-native automation | Medium–High | Label-based discovery; pairs with `docker-socket-proxy` (avoid mounting raw `/var/run/docker.sock` directly into exposed proxies) |
 
-#### Two Important Reverse Proxy Caveats
-1. **LAN-Only HTTPS Trick (Best of Both Worlds!):** You can get real green-padlock HTTPS (`https://jellyfin.yourdomain.com`) **without opening ports 80/443 to the internet** by using **DNS-01 challenge** (e.g., via Cloudflare DNS API) + **Local DNS** (Pi-hole, AdGuard Home, or your router's local DNS records) pointing `*.yourdomain.com` to your server's LAN IP! Paired with Tailscale/WireGuard, you get clean HTTPS URLs everywhere while staying 100% private.
-2. **Don't stream Jellyfin through free Cloudflare Tunnels:** While Cloudflare Tunnels are popular for lightweight web dashboards, streaming high-bitrate video through Cloudflare's free CDN/tunnel violates their non-HTML/video-streaming guidelines and can lead to throttling or account suspension. Use Tailscale/WireGuard or a direct reverse proxy for Jellyfin video!
+**Two critical rules:**
+- **LAN-only HTTPS (no open ports):** Use a **DNS-01** Let's Encrypt challenge (e.g., Cloudflare DNS API) + local DNS (Pi-hole, AdGuard Home, or router DNS) pointing `*.yourdomain.com` to your server's LAN IP. Combined with Tailscale/WireGuard, you get valid HTTPS URLs everywhere while keeping zero ports exposed.
+- **Do not stream Jellyfin over free Cloudflare Tunnels:** High-bitrate video violates Cloudflare's free-tier non-HTML guidelines and risks throttling or account suspension. Use Tailscale/WireGuard or a direct reverse proxy for video.
 
 ---
 
-## 3. Backups (SQLite-Safe!)
+## 3. SQLite-Safe Backups
 
-### What Actually Needs Backing Up?
-- **YES (Critical — tiny, ~50–500 MB):**
-  - `/srv/docker/config` (databases, settings, Jellyfin watch history, Sonarr/Radarr library lists)
-  - `~/media-stack/docker-compose.yml` and `.env`
-- **Usually NO (Optional — huge, terabytes):**
-  - `/data/media` — backing up 16 TB of movies doubles your drive cost. If a media drive dies and you backed up your Sonarr/Radarr databases, you simply plug in a new drive, restore `/srv/docker/config`, and click "Search Missing" to rebuild! *(Of course, **always** back up irreplaceable personal files like family photos or home videos following the 3-2-1 rule: 3 copies, 2 media types, 1 offsite!)*
+### What to Back Up
+- **Must back up (~50–500 MB):** `/srv/docker/config`, `~/media-stack/docker-compose.yml`, and `~/media-stack/.env`.
+- **Usually skip (terabytes):** `/data/media`. If a media HDD fails and you have your Sonarr/Radarr configs, swap the drive, restore `/srv/docker/config`, and re-acquire missing titles. *(Always back up irreplaceable personal files like family photos under the 3-2-1 rule.)*
 
-### Why You Must Be Careful Backing Up SQLite Databases
-Sonarr, Radarr, Prowlarr, Bazarr, Seerr, and Jellyfin all use **SQLite databases** (`.db` files). Copying a live `.db` file with `cp` or `rsync` while an app is writing to it can create a **silently corrupted backup**!
+### Never `cp` or `rsync` Live SQLite Databases
 
-**Two safe beginner-friendly approaches:**
+Sonarr, Radarr, Prowlarr, Bazarr, Seerr, and Jellyfin write continuously to SQLite `.db` files. Copying them live risks a silently corrupted backup. Use one of two safe methods:
 
-1. **Use Built-In Scheduled Backups (Easiest):**
-   - Sonarr, Radarr, Prowlarr, and Bazarr automatically create clean SQLite-safe `.zip` backups inside `/srv/docker/config/<app>/Backups/scheduled/` every week (configurable under **System → Backup**).
-   - Syncing those `.zip` files (plus `docker-compose.yml` and `.env`) to an external drive, NAS, or encrypted cloud storage (e.g., Backblaze B2 via `rclone` or `restic`) is completely safe!
-2. **Clean Stop-Copy-Start Backup Script (Covers Jellyfin & Seerr Too!):**
-   - Schedule a quick nightly script (say at 4:00 AM via `cron`) that briefly pauses containers (~10 seconds), snapshots `/srv/docker/config`, and restarts them:
+1. **Built-in scheduled backups (easiest for `*arr`):** Sonarr, Radarr, Prowlarr, and Bazarr generate SQLite-safe `.zip` snapshots under `/srv/docker/config/<app>/Backups/scheduled/`. Sync those zips (plus `docker-compose.yml` and `.env`) offsite via `rclone` or `restic`.
+2. **Nightly stop-archive-start script (covers Jellyfin & Seerr too):** ~10 seconds of downtime at 4:00 AM via `cron`:
 
 ```bash
 #!/usr/bin/env bash
@@ -82,97 +66,75 @@ BACKUP_DEST="/mnt/backup-drive/docker-config-backups"
 STAMP="$(date +%Y-%m-%d)"
 
 mkdir -p "$BACKUP_DEST"
-
-# Stop containers cleanly so SQLite flushes all writes to disk
 cd "$STACK_DIR"
-docker compose stop
 
-# Archive configs + compose file (excluding Jellyfin's huge regenerable cache folder)
+# Flush SQLite writes cleanly before archiving
+docker compose stop
 tar --exclude='jellyfin/cache' -czf "$BACKUP_DEST/media-config-$STAMP.tar.gz" \
     "$CONFIG_DIR" "$STACK_DIR/docker-compose.yml" "$STACK_DIR/.env"
-
-# Start everything back up immediately
 docker compose start
 
-# Keep only the last 14 daily backups
+# Retain 14 daily archives
 find "$BACKUP_DEST" -name "media-config-*.tar.gz" -mtime +14 -delete
 ```
 
-*(Even better: if you want zero downtime later, you can use `sqlite3 "$db" ".backup ..."` to snapshot SQLite files live before `rsync`ing.)*
+*(For zero-downtime backups later, snapshot `.db` files with `sqlite3 "$db" ".backup ..."` before syncing. Test unpacking a backup archive at least once—an untested backup is not a backup.)*
 
 ---
 
-## 4. Routine Maintenance & Monitoring
+## 4. Routine Maintenance
 
-### Updating Containers Safely (Every 2–4 Weeks)
+**Update containers every 2–4 weeks:**
 
 ```bash
 cd ~/media-stack
-docker compose pull           # Download newer images
-docker compose up -d          # Recreate only containers with updates
-docker compose ps             # Confirm everything came back healthy
-docker image prune -f         # Remove old unused images to free SSD space
+docker compose pull
+docker compose up -d
+docker compose ps
+docker image prune -f
 ```
 
-### Checking Disk Space & Hard Drive Health
-- Check free space across all drives: `df -h`
-- Check Docker's own image/cache usage: `docker system df`
-- Monitor physical hard drive health (SMART stats) before a drive fails unexpectedly:
-  ```bash
-  sudo apt install -y smartmontools
-  sudo smartctl -H /dev/sda     # Replace /dev/sda with your media drive
-  ```
-  *(Look for `SMART overall-health self-assessment test result: PASSED`.)*
+**Monitor storage & disk health:**
+
+```bash
+df -h                         # Filesystem capacity
+docker system df              # Docker image/layer usage
+sudo apt install -y smartmontools
+sudo smartctl -H /dev/sda     # Replace /dev/sda with your media drive; expect PASSED
+```
 
 ---
 
-## 5. Common Operational & Security Pitfalls
+## 5. Top 10 Troubleshooting Playbook
 
-Before jumping to the symptom-by-symptom table below, keep these high-impact traps in mind:
+**First rule of Docker debugging:** Read the logs before guessing—`docker compose logs --tail=80 <service>`.
 
-- **Assuming `ufw` blocks published Docker ports:** Docker writes directly to `iptables`, bypassing standard `ufw` deny rules for anything published under `ports:`. On a home LAN behind a router this is fine, *never* port-forward admin ports on your router—or bind internal-only ports to `127.0.0.1:<port>:<port>` when using a local reverse proxy.
-- **Exposing `*arr` apps, SABnzbd, or qBittorrent directly to the public internet:** If you want remote access without a VPN, expose at most **Jellyfin** (and optionally **Seerr**) over HTTPS; keep admin apps LAN-only or behind Tailscale/WireGuard.
-- **Streaming Jellyfin through a free Cloudflare Tunnel:** High-bitrate video traffic violates Cloudflare's free-tier non-HTML guidelines and risks throttling or suspension. Use Tailscale/WireGuard or a direct HTTPS reverse proxy instead.
-- **Copying live SQLite databases with plain `cp` or `rsync`:** Backing up `.db` files while Sonarr, Radarr, or Jellyfin are actively writing can produce a silently corrupted backup—always use built-in `.zip` backups, `sqlite3 .backup`, or briefly stop containers during archival.
-- **Never testing a restore or ignoring SMART drive warnings:** A backup you've never unpacked once and a hard drive throwing SMART errors are ticking clocks; spot-check an archive once and check `smartctl -H` periodically.
-
----
-
-## 6. Top 10 Beginner Troubleshooting Playbook
-
-| # | Symptom | Likely Cause | Fix |
+| # | Symptom | Root Cause | Fix |
 |---|---|---|---|
-| **1** | `Permission Denied` in Sonarr, Radarr, SABnzbd, or Seerr logs | Host folder owned by `root` instead of `1000:1000` (or mismatched `PUID`/`PGID`) | Run `sudo chown -R 1000:1000 /data /srv/docker/config` and confirm `PUID`/`PGID` in `.env` match `id` |
-| **2** | Torrents use **double disk space** or Usenet imports take minutes | Separate Docker volume mounts (`/downloads` and `/media`) or downloads & media on different drives/shares | Ensure every app mounts the single unified `/data:/data` on one filesystem; verify with `ls -i` (Ch. 02) |
-| **3** | Sonarr/Radarr says `Unable to connect` to SABnzbd or qBittorrent | Used `localhost` or wrong hostname | Use `sabnzbd` port `8080` for SABnzbd, and **`gluetun`** port **`8081`** for qBittorrent (Ch. 06) |
-| **4** | Browser can't open qBittorrent at `http://<server-ip>:8081` | Wrong `LAN_SUBNET` in `.env` or Gluetun VPN failed to connect | Check `docker compose logs --tail=50 gluetun`. Ensure `LAN_SUBNET` ends in `.0/24` (e.g., `192.168.1.0/24`) |
-| **5** | Gluetun container stuck restarting | Invalid WireGuard key, missing `/dev/net/tun`, or provider needs `WIREGUARD_ADDRESSES` | Read `docker compose logs gluetun`—Gluetun prints the exact config error clearly |
-| **6** | Jellyfin buffers or CPU hits 100% during playback | Playing in a web browser, burning PGS/ASS subtitles, or hardware transcoding not enabled | Test with **Jellyfin Media Player** or TV app; check Dashboard → Activity → Playback Info; enable Intel QSV (Ch. 07) |
-| **7** | `Bind for 0.0.0.0:8080 failed: port is already allocated` | Two containers trying to use host port `8080` (usually SABnzbd + qBittorrent) | Keep SABnzbd on `8080:8080` and qBittorrent (`gluetun`) on `8081:8081` with `WEBUI_PORT=8081` |
-| **8** | Downloads finish in SABnzbd/qBittorrent but never import into Jellyfin | Category mismatch (`movies` vs `radarr`), or missing permissions, or Jellyfin hasn't scanned | Check Sonarr/Radarr **Activity → Queue** (hover over the orange/yellow icon for the exact reason!) |
-| **9** | Seerr crashes on startup with `EACCES: permission denied` on `/app/config` | `/srv/docker/config/seerr` owned by `root` (Docker auto-created it before you ran `mkdir` + `chown`) | Run `sudo chown -R 1000:1000 /srv/docker/config/seerr && docker compose restart seerr` |
-| **10** | `docker compose` fails with unknown command | Old `docker-compose` (v1) or Snap Docker installed | Uninstall Snap/distro Docker and install official Docker Engine + `docker-compose-plugin` (Ch. 03) |
-
-> **Golden debugging rule:** Almost every Docker problem tells you the exact answer in its logs! Always start by running:
-> ```bash
-> docker compose logs --tail=80 <service-name>
-> ```
+| **1** | `Permission Denied` in `*arr`, SABnzbd, or Seerr logs | Host folder owned by `root` or `PUID`/`PGID` mismatch | `sudo chown -R 1000:1000 /data /srv/docker/config`; verify `.env` matches `id` |
+| **2** | Torrents double disk usage or Usenet imports take minutes | Split mounts (`/downloads` vs `/media`) or downloads/media on separate drives/shares | Mount one unified `/data:/data` on one filesystem; confirm with `ls -i` ([Ch. 02](02-linux-and-storage-basics.md)) |
+| **3** | Sonarr/Radarr `Unable to connect` to download client | Used `localhost` or wrong service hostname | Use `sabnzbd:8080` and `gluetun:8081` ([Ch. 06](06-servarr-stack.md)) |
+| **4** | Browser cannot reach qBittorrent on `:8081` | Invalid `LAN_SUBNET` or Gluetun tunnel down | Check `docker compose logs --tail=50 gluetun`; ensure `LAN_SUBNET` ends in `.0/24` |
+| **5** | Gluetun restart loop | Bad WireGuard key, missing `/dev/net/tun`, or provider requires `WIREGUARD_ADDRESSES` | Read `docker compose logs gluetun`—exact error is printed verbatim |
+| **6** | Jellyfin buffers or pegs CPU at 100% | Browser playback, PGS/ASS subtitle burn-in, or QSV not active | Test in Jellyfin Media Player / TV app; inspect *Dashboard → Activity → Playback Info*; verify QSV ([Ch. 07](07-jellyfin-guide.md)) |
+| **7** | `Bind for 0.0.0.0:8080 failed: port is already allocated` | Port `8080` collision between SABnzbd and qBittorrent | Keep SABnzbd on `8080:8080` and qBittorrent (`gluetun`) on `8081:8081` (`WEBUI_PORT=8081`) |
+| **8** | Downloads complete but never import | Category mismatch (`movies` vs `radarr`) or permissions | Hover the orange/yellow icon in Sonarr/Radarr *Activity → Queue* for the exact error |
+| **9** | Seerr crashes on startup (`EACCES` on `/app/config`) | Docker auto-created `/srv/docker/config/seerr` as `root` | `sudo chown -R 1000:1000 /srv/docker/config/seerr && docker compose restart seerr` |
+| **10** | `docker compose` unknown command | Legacy `docker-compose` v1 or Snap Docker installed | Remove Snap/distro packages; install official Docker Engine + `docker-compose-plugin` ([Ch. 03](03-docker-and-compose-basics.md)) |
 
 ---
 
-## 7. Next Steps & Optional Upgrades (Once You're Comfortable)
+## 6. Next Steps (Add Only After Core Stack Is Stable)
 
-Don't install everything on Day 1! Once your core stack has run smoothly for a few weeks, here are great optional additions to explore:
+Run the starter stack cleanly for a few weeks before expanding:
 
-- **Recyclarr:** Automatically syncs community-curated **TRaSH Guides** Custom Formats and Quality Profiles into Sonarr and Radarr—filtering out bad encodes, cam rips, unwanted Dolby Vision Profile 7, and prioritizing crisp releases automatically.
-- **Cleanuparr:** Watches your download queues and automatically removes stalled, slow, or fake malware downloads, then tells Sonarr/Radarr to blocklist them and grab a clean copy.
-- **Homepage** *(or **Homarr**)*: Gives you a clean start page bookmarking all your apps with live widgets (active Jellyfin streams, SABnzbd speed, upcoming Sonarr calendar).
-- **Dynamic VPN Port-Forwarding Sync (`gluetun-qbittorrent-port-manager`):** If you use ProtonVPN or PIA with Gluetun port forwarding enabled, this tiny sidecar automatically updates qBittorrent's listening port whenever your VPN rotates it.
-- **Tdarr** *(or **Unmanic**)*: Automated media transcoding/remuxing pipeline. *Consideration:* **Do not blindly re-encode your entire library** (it wastes electricity and degrades video quality). Tdarr shines for targeted fixes—like converting unplayable codecs or adding an EAC3 stereo/5.1 compatibility track alongside TrueHD audio!
-- **Uptime Kuma + Notifications:** Monitors your containers and pings Discord, Telegram, or Pushover if a service goes down—and you can configure Sonarr, Radarr, and Seerr to send "New Movie Available!" notifications to your phone!
+- **Recyclarr:** Syncs TRaSH Guides Custom Formats and Quality Profiles into Sonarr/Radarr automatically (blocks cam rips, bad encodes, and Dolby Vision Profile 7).
+- **Cleanuparr:** Detects stalled, slow, or fake downloads in SABnzbd/qBittorrent, blocklists them, and triggers replacement searches.
+- **Homepage** *(or **Homarr**)*: Unified LAN dashboard with live widgets (active streams, queue speeds, release calendar).
+- **`gluetun-qbittorrent-port-manager`:** Lightweight sidecar that syncs dynamic VPN forwarded ports (ProtonVPN/PIA) into qBittorrent automatically.
+- **Tdarr** *(or **Unmanic**)*: Automated transcoding/remuxing pipeline. **Rule:** Do not blindly re-encode your entire library (wastes power and degrades quality); use Tdarr only for targeted fixes like converting incompatible codecs or adding EAC3 compatibility audio tracks alongside TrueHD.
+- **Uptime Kuma + Notifications:** Container downtime alerts via Discord/Telegram/Pushover, alongside native Sonarr/Radarr/Seerr release notifications.
 
 ---
 
-**Congratulations!** You now understand not just how to copy-paste a media server, but how Linux permissions, Docker Compose networking, hardlinks, Usenet, VPN-protected torrents, the Servarr stack, and Jellyfin hardware transcoding all fit together.
-
-**Previous:** [Chapter 07: Jellyfin Setup, Playback & Transcoding](07-jellyfin-guide.md) | **Back to Index:** **[Guide Home](README.md)**
+**Previous:** [Chapter 07: Jellyfin Playback & Transcoding](07-jellyfin-guide.md) | **Home:** [Guide Index](README.md)

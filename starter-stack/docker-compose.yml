@@ -1,15 +1,13 @@
-# Beginner's Media Server Starter Stack
+# Self-Hosted Media Server Starter Stack
 # ---------------------------------------------------------------------------
-# Includes: Jellyfin, Seerr (Jellyseerr/Overseerr successor), Prowlarr,
-#           Sonarr, Radarr, Bazarr, SABnzbd (Usenet), and optional
-#           Gluetun VPN + qBittorrent (Torrents via the "torrents" profile).
+# Services: Jellyfin, Seerr, Prowlarr, Sonarr, Radarr, Bazarr, SABnzbd, and
+#           optional Gluetun VPN + qBittorrent (via the "torrents" profile).
 #
 # Quick start:
-#   1. Copy .env.example to .env and edit your values (PUID, PGID, TZ, paths).
-#   2. Create folders & set ownership (see starter-stack/README.md).
-#   3. Run:  docker compose up -d
-#      (To include Gluetun + qBittorrent, uncomment COMPOSE_PROFILES=torrents
-#       and fill in your VPN credentials in .env first!)
+#   1. cp .env.example .env && chmod 600 .env  (edit PUID, PGID, TZ, paths)
+#   2. Pre-create host folders and chown to PUID:PGID (see starter-stack/README.md)
+#   3. docker compose up -d
+#      (For torrents, uncomment COMPOSE_PROFILES=torrents and set VPN vars in .env)
 # ---------------------------------------------------------------------------
 
 # Shared defaults applied to every service via YAML anchor (<<: *common)
